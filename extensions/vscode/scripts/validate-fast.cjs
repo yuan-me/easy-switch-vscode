@@ -20,10 +20,10 @@ const { fastFiles, prepareFast } = require('../out/fast');
       originals.set(name, text);
       await fs.writeFile(path.join(assets, name), text);
     }
-    const apply = await prepareFast(root, '26.1021.22027');
+    const apply = await prepareFast(root);
     for (const [name, text] of originals) assert.equal(await fs.readFile(path.join(assets, name), 'utf8'), text);
     await apply();
-    await (await prepareFast(root, '26.1021.22027'))();
+    await (await prepareFast(root))();
     const patched = new Map();
     for (const name of fastFiles) {
       const source = await fs.readFile(path.join(assets, name), 'utf8');
@@ -58,9 +58,9 @@ const { fastFiles, prepareFast } = require('../out/fast');
 
     const changed = path.join(assets, fastFiles[0]);
     await fs.appendFile(changed, '\n// external change');
-    await assert.rejects(prepareFast(root, '26.1021.22027', true), /其他工具修改/);
+    await assert.rejects(prepareFast(root, true), /其他工具修改/);
     await fs.writeFile(changed, patched.get(fastFiles[0]));
-    await (await prepareFast(root, '26.1021.22027', true))();
+    await (await prepareFast(root, true))();
     for (const [name, text] of originals) assert.equal(await fs.readFile(path.join(assets, name), 'utf8'), text);
     console.log('PASS: three real modules parse; native UI and request gates honor Fast opt-in and restrictions; preparation is read-only; install is repeatable; restore is byte-exact; foreign edits are rejected.');
   } finally {

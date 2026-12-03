@@ -10,7 +10,7 @@
 2. 用 Remote-SSH 连接 Linux 服务器，在该窗口运行“Extensions: Install from VSIX...”。确认 Easy Switch 和官方 Codex 都安装在 SSH 服务器端。
 3. 重载窗口，在 Easy Switch 侧边栏添加服务商。填好 API 地址和密钥后，点击“获取模型列表”，勾选要在 Codex 中显示的模型，选一个作为默认模型。模型需支持 Responses API。保存后点击“切换并重载”生效。
 
-安装包同时包含 Linux x64 和 ARM64 工具，服务器无需编译 Rust。当前支持的官方 Codex 版本和已完成的测试见 [兼容性说明](extensions/vscode/COMPATIBILITY.md)。完整的配置、手动停止提醒和恢复步骤见 [使用说明](extensions/vscode/README.md)。
+安装包同时包含 Linux x64 和 ARM64 工具，服务器无需编译 Rust。0.3.1 起，未验证的 Codex 版本仅显示警告，继续切换；旧聊天初始化也不再因版本号被阻断。Fast 保留界面文件内容校验。已完成的测试见 [兼容性说明](extensions/vscode/COMPATIBILITY.md)。完整的配置、手动停止提醒和恢复步骤见 [使用说明](extensions/vscode/README.md)。
 
 0.2.0 将服务商配置合并为单页表单，生效的 Fast 状态显示为绿色，并更新了扩展与侧栏图标。服务商设置中保留 Fast 开关。启用并切换后，可在 Codex 中选择 Standard / Fast；启用时会对三个界面模块应用可恢复补丁。实际速度和费用取决于服务商，详见 [Fast 说明](extensions/vscode/README.md)。
 

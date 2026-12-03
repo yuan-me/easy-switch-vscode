@@ -27,11 +27,14 @@ test('confirmed initialization passes the exact inspected fingerprint with the s
   assert.ok(events.indexOf('confirm') < events.indexOf(writes[0]));
 }));
 
-test('initialization is blocked on Codex versions without this feature validation', () => host({ settingsPlan, version: '26.1007.21434' }, async ({ commands, events, messages }) => {
+test('unvalidated initialization warns and continues through confirmation and reload', () => host({ settingsPlan, version: '26.1007.21434' }, async ({ commands, events, messages }) => {
   await commands.get('easySwitch.switchProvider')({ provider });
-  assert.ok(messages.some(m => m.includes('初始化目前已验证')));
-  assert.ok(!events.includes('confirm'));
-  assert.ok(!events.some(e => e.mutation));
+  assert.ok(messages.some(m => m.includes('初始化目前仅在')));
+  const writes = events.filter(e => e.mutation);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].mutation.settingsFingerprint, settingsPlan.fingerprint);
+  assert.ok(events.indexOf('confirm') < events.indexOf(writes[0]));
+  assert.ok(events.includes('reload'));
 }));
 
 test('native sidebar separates information and providers with only one refresh and add entry', () => host({}, async ({ view }) => {
@@ -77,7 +80,7 @@ async function host(options, check) {
   let repaired = false;
   let view, phase = options.pending ? 'pending' : 'ready', activated = 0, inspections = 0;
   const snapshot = () => ({ settingsPlan: options.settingsPlan, type: 'result', protocolVersion: 1, home, sqliteHome: options.removeSqliteConfig && inspections > 1 ? options.envSqlite ?? null : '/data/sqlite', activeProviderId: 'official', officialModel: options.officialModel === undefined ? 'official-model' : options.officialModel, configFingerprint: phase === 'pending' ? null : 'fingerprint', sessionCount: phase === 'pending' ? null : 2, operations: phase === 'pending' ? pending : [], repairPlan: repaired ? undefined : options.repairPlan });
-  const codex = { extensionKind: 2, extensionPath: '/extensions/openai.chatgpt', packageJSON: { version: options.version ?? '26.1021.22027' }, activate: async () => { activated++; } };
+  const codex = { extensionKind: 2, extensionPath: '/extensions/openai.chatgpt', packageJSON: { version: Object.hasOwn(options, 'version') ? options.version : '26.1021.22027' }, activate: async () => { activated++; } };
   class Disposable { dispose() {} }
   const vscode = {
     TreeItem: class { constructor(label, collapsibleState) { this.label = label; this.collapsibleState = collapsibleState; } }, TreeItemCollapsibleState: { None: 0, Collapsed: 1 },
@@ -96,7 +99,7 @@ async function host(options, check) {
       showTextDocument: async document => { events.push({ document }); },
       registerTreeDataProvider: (_, provider) => { view = provider; return new Disposable(); },
       registerWebviewViewProvider: (_, provider) => { view = provider; return new Disposable(); },
-      showWarningMessage: async (message, options) => { messages.push(message); if (options?.detail) events.push({ detail: options.detail }); return undefined; },
+      showWarningMessage: (message, options) => { messages.push(message); events.push({ warning: message }); if (options?.detail) events.push({ detail: options.detail }); return options?.modal ? Promise.resolve(undefined) : new Promise(() => {}); },
       showErrorMessage: async (message, ...actions) => { messages.push(message); events.push({ errorActions: actions }); },
       showInformationMessage: async message => { messages.push(message); },
       showQuickPick: async items => items.find(item => item.provider?.id === provider.id) ?? items.find(item => typeof item.enabled === 'boolean' && item.enabled === options.fastChoice),
@@ -396,9 +399,37 @@ for (const version of ['26.1021.22027', '26.1007.21434', '26.1002.51308', '26.51
     assert.equal(events.filter(e => e.mutation).length, 1);
   }));
 }
-test('unknown official version is rejected before confirmation', () => host({ version: '99.0.0' }, async ({ commands, events, messages }) => {
+for (const version of ['99.0.0', null, 123]) {
+test(`unvalidated official version ${version} warns without waiting for dismissal`, () => host({ version }, async ({ commands, events, messages }) => {
   await commands.get('easySwitch.switchProvider')({ provider });
   assert.ok(messages.some(message => message.includes('尚未通过兼容测试')));
+  assert.ok(events.some(e => e.warning?.includes('尚未通过兼容测试')));
+  const stop = events.indexOf('confirm'), mutation = events.findIndex(e => e.mutation), reload = events.indexOf('reload');
+  assert.ok(stop >= 0 && mutation > stop && reload > mutation);
+  assert.equal(events.filter(e => e.mutation).length, 1);
+}));
+}
+
+test('unknown version still respects cancellation before initializing or switching', () => host({ version: '99.0.0', settingsPlan, cancelConfirmation: true }, async ({ commands, events }) => {
+  await commands.get('easySwitch.switchProvider')({ provider });
+  assert.ok(events.includes('confirm'));
+  assert.ok(!events.some(e => e.mutation));
+  assert.ok(!events.includes('reload'));
+}));
+
+for (const action of ['recover', 'repairHistories']) {
+  test(`unknown version allows ${action} after warning and confirmation`, () => host({ version: '99.0.0', ...(action === 'recover' ? { pending: true } : { repairPlan, acceptRepair: true }) }, async ({ commands, events }) => {
+    await commands.get(`easySwitch.${action}`)();
+    assert.ok(events.some(e => e.warning?.includes('尚未通过兼容测试')));
+    assert.deepEqual(events.filter(e => e.mutation).map(e => e.mutation.action), [action === 'recover' ? 'recover' : 'repair']);
+    assert.ok(events.includes('reload'));
+  }));
+}
+
+test('custom CLI still blocks switching regardless of version warning', () => host({ version: '99.0.0' }, async ({ commands, events, workspace, messages }) => {
+  workspace.getConfiguration = () => ({ get: key => key === 'cliExecutable' ? '/custom/codex' : undefined });
+  await commands.get('easySwitch.switchProvider')({ provider });
+  assert.ok(messages.some(message => message.includes('自定义 CLI')));
   assert.ok(!events.includes('confirm'));
   assert.ok(!events.some(e => e.mutation));
 }));

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const fs = require('node:fs/promises');
 const { fastAccess, patchFastSource, fastFiles, prepareFast } = require('../out/fast');
 const config = { model_provider: 'easy_switch_vscode', model_catalog_json: '/plugin/fast-models.json', model_providers: { easy_switch_vscode: { requires_openai_auth: false } } };
 
@@ -30,7 +31,16 @@ test('queued explicit and default service tiers use current provider config, pre
   assert.equal(await context.explicit(manager, { serviceTier: 'priority' }), null);
 });
 
-test('unknown versions and changed gate structures fail before writes', async () => {
+test('changed gate structures fail before writes', () => {
   assert.throws(() => patchFastSource(fastFiles[0], 'changed'), /不匹配/);
-  await assert.rejects(prepareFast('/unused', 'future'), /兼容检查/);
+});
+
+test('Fast still rejects changed file contents without writing', async t => {
+  t.mock.method(fs, 'lstat', async () => ({ isDirectory: () => true, isFile: () => true, isSymbolicLink: () => false }));
+  t.mock.method(fs, 'readFile', async () => 'changed module contents');
+  const write = t.mock.method(fs, 'writeFile', async () => {});
+  const rename = t.mock.method(fs, 'rename', async () => {});
+  for (const restore of [false, true]) await assert.rejects(prepareFast('/synthetic/codex', restore), /文件已被其他工具修改/);
+  assert.equal(write.mock.callCount(), 0);
+  assert.equal(rename.mock.callCount(), 0);
 });

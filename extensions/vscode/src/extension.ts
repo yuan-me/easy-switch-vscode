@@ -260,7 +260,7 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
   }
   private supported(ready: Ready): void {
     const version: unknown = ready.codex.packageJSON.version;
-    if (typeof version !== 'string' || !supportedCodexVersions.has(version)) throw new Error(`当前服务器上的 Codex 版本（${typeof version === 'string' ? version : '未知'}）尚未通过兼容测试。请使用以下版本：${[...supportedCodexVersions].join('、')}。未修改任何配置或聊天。`);
+    if (typeof version !== 'string' || !supportedCodexVersions.has(version)) void vscode.window.showWarningMessage(`当前服务器上的 Codex 版本（${typeof version === 'string' ? version : '未知'}）尚未通过兼容测试，将继续操作。若遇到兼容问题，可恢复备份或使用已验证版本：${[...supportedCodexVersions].join('、')}。`);
     if (vscode.workspace.getConfiguration('chatgpt').get<string>('cliExecutable')) throw new Error('当前 Codex 使用自定义 CLI，无法确认后端归属。请恢复官方内置 CLI 后重试。');
   }
   async switch(row?: Row): Promise<void> {
@@ -270,7 +270,7 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
     if (!provider) return;
     const ready = this.requireReady();
     this.supported(ready);
-    const applyFast = provider.nativeFast ? await prepareFast(ready.codex.extensionPath, ready.codex.packageJSON.version) : undefined;
+    const applyFast = provider.nativeFast ? await prepareFast(ready.codex.extensionPath) : undefined;
     const apiKey = provider.id === 'official' ? undefined : await ready.store.key(provider.id);
     if (provider.id !== 'official' && !apiKey) throw new Error('当前客户端没有该服务商的密钥，请编辑服务商重新输入。');
     let officialModel = this.result?.officialModel ?? ready.store.officialModel();
@@ -293,7 +293,7 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
     officialModel = before.officialModel ?? officialModel;
     this.update();
     const settings = before.settingsPlan;
-    if (settings && ready.codex.packageJSON.version !== '26.1021.22027') throw new Error('旧聊天设置初始化目前已验证官方 Codex 26.1021.22027，请在服务器端使用此版本后重试。聊天未修改。');
+    if (settings && ready.codex.packageJSON.version !== '26.1021.22027') void vscode.window.showWarningMessage('旧聊天设置初始化目前仅在官方 Codex 26.1021.22027 上完成验证。当前版本将继续进入确认步骤，确认后会备份并初始化旧聊天设置。');
     const settingsDetail = settings ? `\n\n发现 ${settings.fileCount} 个旧聊天缺少自身的设置快照。本次会保存加密恢复信息（大聊天优先使用差量），并为这些聊天建立新设置：只读文件、网络受限、需要时向你申请权限，协作模式为默认。旧审批、协作模式、推理偏好和插件禁用列表无法可靠还原，将使用新设置的默认值；不会复制父聊天的权限。消息正文、线程关系和归档状态保留，已有有效快照的聊天保留原设置。切换后如需写文件，请在官方 Codex 中调整权限。\n\n待初始化的文件：\n${settings.items.slice(0, 10).map(i => i.path).join('\n')}${settings.fileCount > 10 ? `\n另有 ${settings.fileCount - 10} 个文件。` : ''}` : '';
     const fastDetail = provider.nativeFast ? '\n\nFast 将备份并修改此版本 Codex 的三个界面模块。仅对当前已启用 Fast 的 Easy Switch 服务商开放选项，仍需在 Codex 中手动选择 Fast；实际速度和费用取决于服务商。可运行“恢复 Codex Fast 界面原件”撤销补丁。' : '';
     const accepted = await confirmManualStop(`切换到“${provider.name}”并重载 VS Code？`, `服务器：${os.hostname()}\nCodex 数据目录：${ready.target.home}\n已有聊天：${before.sessionCount ?? '未知'} 个\n\n切换会迁移聊天并更新共享配置；遇到损坏记录先修复，不会跳过。API 密钥会以明文保存在服务器配置中。如果新服务商无法读取加密历史，原记录会保留，可切回原服务商。${settingsDetail}${fastDetail}`, settings ? '初始化旧聊天设置并切换' : '切换并重载');
@@ -370,7 +370,7 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
   async restoreFast(): Promise<void> {
     const ready = this.requireReady();
     this.ensureStable();
-    const restore = await prepareFast(ready.codex.extensionPath, ready.codex.packageJSON.version, true);
+    const restore = await prepareFast(ready.codex.extensionPath, true);
     if (!await confirmManualStop('恢复 Codex Fast 界面原件并重载？', '将恢复 Easy Switch 保存的三个官方界面模块。服务商和聊天不变；API 模式的原生 Fast 选项将不再开放。', '恢复并重载')) return;
     await restore();
     await this.reload();

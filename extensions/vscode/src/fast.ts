@@ -55,8 +55,7 @@ const hashes: Record<string, string> = {
 };
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
-export async function prepareFast(extensionPath: string, version: string, restore = false): Promise<() => Promise<void>> {
-  if (version !== '26.1021.22027') throw new Error('当前 Codex 界面尚未通过 Fast 兼容检查。请关闭服务商 Fast 设置后重试。');
+export async function prepareFast(extensionPath: string, restore = false): Promise<() => Promise<void>> {
   const directory = path.join(extensionPath, 'webview', 'assets');
   const backup = path.join(directory, '.easy-switch-fast');
   for (const folder of [extensionPath, path.join(extensionPath, 'webview'), directory, backup]) {
