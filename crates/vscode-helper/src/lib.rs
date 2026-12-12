@@ -431,7 +431,7 @@ fn build_config(req: &Request, mut doc: DocumentMut, state: &mut State) -> Resul
         .unwrap_or("openai");
     if current == "openai" {
         let mut official = DocumentMut::new();
-        for key in OFFICIAL_KEYS {
+        for key in OFFICIAL_KEYS.iter().chain([&"model_reasoning_effort"]) {
             if let Some(v) = doc.get(key) {
                 official.insert_formatted(doc.key(key).unwrap(), v.clone());
             }
@@ -463,6 +463,9 @@ fn build_config(req: &Request, mut doc: DocumentMut, state: &mut State) -> Resul
             if let Some(v) = official.get(key) {
                 doc.insert_formatted(official.key(key).unwrap(), v.clone());
             }
+        }
+        if let Some(effort) = official.get("model_reasoning_effort") {
+            doc["model_reasoning_effort"] = effort.clone();
         }
         if state.owns_provider {
             if let Some(table) = doc
@@ -732,7 +735,7 @@ fn switch(
         "检查后配置被外部修改，请刷新后重试"
     );
     let mut state = read_state(req)?;
-    let next = build_config(req, doc, &mut state)?;
+    let mut next = build_config(req, doc, &mut state)?;
     let ct = CancellationToken::new();
     let settings = settings(req);
     let mut j =
@@ -760,10 +763,11 @@ fn switch(
         scan.warnings.join("；")
     );
     check_current_index(req, &scan.sessions)?;
-    let model = next
+    let selected = next
         .get("model")
         .and_then(Item::as_str)
-        .or(state.official_model.as_deref());
+        .map(str::to_owned);
+    let model = selected.as_deref().or(state.official_model.as_deref());
     let plan = settings_plan(&scan.sessions, model)?;
     ensure!(
         req.settings_fingerprint.as_deref() == plan.as_ref().map(|p| p.fingerprint.as_str()),
@@ -778,10 +782,6 @@ fn switch(
     )?;
     guard()?;
     ensure!(read_config(&req.home)?.0 == text, "扫描期间配置被外部修改");
-    j.stage(
-        &req.home.join("config.toml"),
-        Some(next.to_string().as_bytes()),
-    )?;
     if let Some(provider) = req.provider.as_ref().filter(|p| p.id != "official" && (p.native_fast || p.visible_models.is_some())) {
         let cache = req.home.join("models_cache.json");
         let mut templates = Vec::new();
@@ -796,6 +796,7 @@ fn switch(
         }
         let ids = provider.visible_models.as_deref().unwrap_or(std::slice::from_ref(&provider.model));
         let mut catalog = easy_switch_core::catalog::model_document(ids, &templates);
+        easy_switch_core::catalog::repair_stale_effort(&mut next, &catalog);
         for model in catalog["models"].as_array_mut().unwrap() {
             if provider.native_fast {
                 model["service_tiers"] = json!([{"id":"priority","name":"Fast","description":"优先处理（以服务商支持为准）"}]);
@@ -809,6 +810,10 @@ fn switch(
         let path = Path::new(next["model_catalog_json"].as_str().unwrap());
         j.stage(path, Some(&serde_json::to_vec(&catalog)?))?;
     }
+    j.stage(
+        &req.home.join("config.toml"),
+        Some(next.to_string().as_bytes()),
+    )?;
     sessions::stage_provider_with_model_settings(
         &mut j,
         &settings,

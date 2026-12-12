@@ -26,6 +26,8 @@ fn real_appserver_exposes_fast_catalog() -> Result<()> {
     assert_eq!(rows.iter().map(|m| m["model"].as_str().unwrap()).collect::<BTreeSet<_>>(),
         BTreeSet::from(["synthetic-fast-model", "synthetic-other"]));
     for model in rows {
+        assert_eq!(model["inputModalities"], json!(["text", "image"]));
+        assert_eq!(model["defaultReasoningEffort"], "low");
         ensure!(model["serviceTiers"].as_array().is_some_and(|tiers| tiers.iter().any(|t| t["id"] == "priority")), "Fast tier missing: {model}");
     }
     let config = server.rpc(3, "config/read", json!({"includeLayers":false,"cwd":null}))?;
@@ -34,6 +36,39 @@ fn real_appserver_exposes_fast_catalog() -> Result<()> {
     ensure!(config["config"]["model_providers"][PROVIDER]["requires_openai_auth"] == false, "provider scope missing from UI config projection");
     println!("PASS official model/list exposes priority and config/read retains Fast scope");
     server.stop()
+}
+
+#[test]
+fn both_catalogs_repair_stale_none_and_preserve_explicit_capabilities() {
+    for fast in [false, true] {
+        let mut f = Fixture::new();
+        let home = &f.request.home;
+        fs::write(home.join("config.toml"),
+            "model = 'official-model'\nmodel_reasoning_effort = 'none'\n").unwrap();
+        fs::write(home.join("models_cache.json"), json!({"models":[
+            {"slug":"text-only","input_modalities":["text"],
+             "supported_reasoning_levels":[{"effort":"high","description":"High"}]},
+            {"slug":"optional","default_reasoning_level":"none",
+             "supported_reasoning_levels":[{"effort":"none","description":"Off"}]}
+        ]}).to_string()).unwrap();
+        for (selected, expected) in [("vendor/future", "low"), ("text-only", "high"), ("optional", "none")] {
+            f.select("a", selected);
+            let provider = f.request.provider.as_mut().unwrap();
+            provider.native_fast = fast;
+            provider.visible_models = Some(vec!["text-only".into(), "vendor/future".into(), "optional".into()]);
+            f.run().unwrap();
+            let config = read_config(&f.request.home).unwrap().1;
+            assert_eq!(config["model_reasoning_effort"].as_str(), Some(expected));
+            let catalog = fs::read(config["model_catalog_json"].as_str().unwrap()).unwrap();
+            let data: Value = serde_json::from_slice(&catalog).unwrap();
+            assert_eq!(data["models"][0]["input_modalities"], json!(["text"]));
+            assert_eq!(data["models"][1]["input_modalities"], json!(["text", "image"]));
+            assert_eq!(data["models"][1]["default_reasoning_level"], "low");
+            f.select("official", "official-model");
+            f.run().unwrap();
+            assert_eq!(read_config(&f.request.home).unwrap().1["model_reasoning_effort"].as_str(), Some("none"));
+        }
+    }
 }
 
 #[test]

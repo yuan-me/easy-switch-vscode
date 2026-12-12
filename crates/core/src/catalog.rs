@@ -122,23 +122,71 @@ fn read_models(path: &std::path::Path) -> Result<Vec<Value>> {
         .clone())
 }
 
+// Codex turns a missing default into an explicit "none" in model/list.
+fn set_reasoning_defaults(model: &mut Value) {
+    let default = model["default_reasoning_level"].as_str();
+    // Keep a listed default, otherwise prefer the first non-none preset in template order.
+    let preferred = model["supported_reasoning_levels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|preset| preset["effort"].as_str())
+        .min_by_key(|&level| (Some(level) != default, level == "none"));
+    if let Some(level) = preferred {
+        model["default_reasoning_level"] = json!(level);
+        return;
+    }
+
+    let presets = match default {
+        Some(level) if !matches!(level, "none" | "") => vec![level],
+        _ => vec!["low", "medium", "high", "xhigh", "max"],
+    };
+    let default = json!(presets[0]);
+    model["supported_reasoning_levels"] = presets
+        .into_iter()
+        .map(|level| json!({"effort": level, "description": level}))
+        .collect();
+    model["default_reasoning_level"] = default;
+}
+
 pub fn model_document(ids: &[String], templates: &[Value]) -> Value {
     let models: Vec<_> = ids.iter().enumerate().map(|(priority, id)| {
-        let mut model = templates.iter().find(|m| m["slug"].as_str() == Some(id)).cloned().unwrap_or_else(|| json!({
+        let template = templates.iter().find(|m| m["slug"].as_str() == Some(id));
+        let mut model = template.cloned().unwrap_or_else(|| json!({
             "slug": id, "display_name": id, "description": "供应商模型",
             "base_instructions": "You are a coding assistant. Use the available tools to help the user.",
-            "supported_reasoning_levels": [], "shell_type": "unified_exec",
+            "shell_type": "unified_exec",
             "support_verbosity": false, "default_verbosity": null,
             "apply_patch_tool_type": "freeform", "default_reasoning_summary": "none",
             "truncation_policy": {"mode": "tokens", "limit": 10000},
-            "experimental_supported_tools": [], "input_modalities": ["text"]
+            "experimental_supported_tools": []
         }));
+        // Codex replaces attachments with an omission notice for text-only models.
+        if model["input_modalities"].as_array().is_none_or(Vec::is_empty) {
+            model["input_modalities"] = json!(["text", "image"]);
+        }
+        set_reasoning_defaults(&mut model);
         model["visibility"] = json!("list");
         model["supported_in_api"] = json!(true);
         model["priority"] = json!(priority);
         model
     }).collect();
     json!({"models": models})
+}
+
+// Codex can persist the previous catalog's "none" even after a model gains a default.
+pub fn repair_stale_effort(doc: &mut DocumentMut, catalog: &Value) {
+    if doc.get("model_reasoning_effort").and_then(Item::as_str) != Some("none") {
+        return;
+    }
+    let selected = doc.get("model").and_then(Item::as_str);
+    let models = catalog["models"].as_array().unwrap();
+    if let Some(model) = models.iter().find(|m| m["slug"].as_str() == selected) {
+        let levels = model["supported_reasoning_levels"].as_array().unwrap();
+        if !levels.iter().any(|preset| preset["effort"] == "none") {
+            doc["model_reasoning_effort"] = value(model["default_reasoning_level"].as_str().unwrap());
+        }
+    }
 }
 
 // Called inside the same journal as provider switching; official mode restores the prior catalog.
@@ -232,10 +280,9 @@ fn prepare_catalog(
         }
         validate_ids(&ids)?;
         ensure!(!ids.is_empty(), "至少保留一个模型");
-        payload = Some((
-            path,
-            serde_json::to_vec_pretty(&model_document(&ids, &templates))?,
-        ));
+        let catalog = model_document(&ids, &templates);
+        repair_stale_effort(&mut doc, &catalog);
+        payload = Some((path, serde_json::to_vec_pretty(&catalog)?));
         doc["model_catalog_json"] = value(managed);
     } else if uses_managed {
         match catalogs

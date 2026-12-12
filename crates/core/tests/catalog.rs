@@ -52,12 +52,100 @@ fn known_metadata_is_preserved_and_unknown_models_do_not_inherit_capabilities() 
     assert_eq!(result["models"][0]["base_instructions"], "keep");
     assert_eq!(result["models"][0]["unknown"]["keep"], true);
     assert_eq!(result["models"][0]["visibility"], "list");
-    assert_eq!(result["models"][1]["input_modalities"], json!(["text"]));
+    assert_eq!(result["models"][0]["input_modalities"], json!(["text", "image"]));
+    assert_eq!(result["models"][1]["input_modalities"], json!(["text", "image"]));
     assert!(result["models"][1].get("context_window").is_none());
     assert!(result["models"][1].get("tool_mode").is_none());
 }
 
+#[test]
+fn input_defaults_apply_only_when_the_template_has_no_modalities() {
+    let ids = names(&["text-only", "missing", "null", "empty", "vendor/future"]);
+    let templates = [
+        json!({"slug":"text-only","input_modalities":["text"]}),
+        json!({"slug":"missing"}),
+        json!({"slug":"null","input_modalities":null}),
+        json!({"slug":"empty","input_modalities":[]}),
+    ];
+    let doc = catalog::model_document(&ids, &templates);
+    assert_eq!(doc["models"][0]["input_modalities"], json!(["text"]));
+    for model in &doc["models"].as_array().unwrap()[1..] {
+        assert_eq!(model["input_modalities"], json!(["text", "image"]), "{}", model["slug"]);
+    }
+}
+
+#[test]
+fn refresh_replaces_old_generated_text_only_entries_but_respects_the_cache() {
+    let (_temp, store, settings, _) = fixture();
+    let path = settings.codex_home.join("easy-switch-models.json");
+    let old = json!({"models":[{"slug":"default","input_modalities":["text"]}]});
+    fs::write(&path, old.to_string()).unwrap();
+    let cache = json!({"models":[{"slug":"limited","input_modalities":["text"]}]});
+    fs::write(settings.codex_home.join("models_cache.json"), cache.to_string()).unwrap();
+    fs::write(settings.codex_home.join("config.toml"),
+        "model_provider='api'\nmodel='default'\nmodel_catalog_json='easy-switch-models.json'\n").unwrap();
+    let mut catalogs = catalog::load(&store).unwrap();
+    catalogs.providers.entry("api".into()).or_default()
+        .refresh(names(&["default", "limited"]), 1).unwrap();
+    catalog::save(&store, catalogs, "api", None).unwrap();
+    let doc: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(doc["models"][0]["input_modalities"], json!(["text", "image"]));
+    assert_eq!(doc["models"][1]["input_modalities"], json!(["text"]));
+}
+
+#[test]
+fn missing_reasoning_metadata_has_the_same_fallback_for_any_model() {
+    let ids = names(&["gpt-6.2-astra", "gpt-6.3-astra", "vendor/future", "empty"]);
+    let empty = json!({"slug":"empty","default_reasoning_level":"none","supported_reasoning_levels":[]});
+    let generated = catalog::model_document(&ids, &[empty]);
+    for model in generated["models"].as_array().unwrap() {
+        assert_eq!(model["default_reasoning_level"], "low", "{}", model["slug"]);
+        let levels: Vec<_> = model["supported_reasoning_levels"].as_array().unwrap()
+            .iter().map(|preset| preset["effort"].as_str().unwrap()).collect();
+        assert_eq!(levels, ["low", "medium", "high", "xhigh", "max"]);
+    }
+}
+
+#[test]
+fn templates_choose_a_supported_default_without_expanding_their_presets() {
+    for (default, expected) in [(json!("high"), "high"), (json!("none"), "medium"),
+                                (Value::Null, "medium"), (json!("low"), "medium")] {
+        let template = json!({"slug":"future","default_reasoning_level":default,
+            "supported_reasoning_levels":[{"effort":"medium","description":"custom"},{"effort":"high"}]});
+        let doc = catalog::model_document(&names(&["future"]), std::slice::from_ref(&template));
+        assert_eq!(doc["models"][0]["default_reasoning_level"], expected);
+        assert_eq!(doc["models"][0]["supported_reasoning_levels"], template["supported_reasoning_levels"]);
+    }
+    let doc = catalog::model_document(&names(&["preset"]), &[json!({"slug":"preset","default_reasoning_level":"high"})]);
+    assert_eq!(doc["models"][0]["default_reasoning_level"], "high");
+    assert_eq!(doc["models"][0]["supported_reasoning_levels"][0]["effort"], "high");
+}
+
+#[test]
+fn refresh_repairs_stale_none_only_for_the_selected_model() {
+    let (_temp, store, settings, _) = fixture();
+    let cfg = settings.codex_home.join("config.toml");
+    let cache = json!({"models":[
+        {"slug":"optional","default_reasoning_level":"none","supported_reasoning_levels":[{"effort":"none"},{"effort":"low"}]},
+        {"slug":"limited","supported_reasoning_levels":[{"effort":"high"}]}
+    ]});
+    fs::write(settings.codex_home.join("models_cache.json"), cache.to_string()).unwrap();
+    let mut catalogs = catalog::load(&store).unwrap();
+    catalogs.providers.entry("api".into()).or_default().refresh(names(&["default"]), 1).unwrap();
+    for (selected, old, expected) in [
+        ("unknown", "none", "low"), ("unknown", "xhigh", "xhigh"),
+        ("limited", "none", "high"), ("optional", "none", "none"),
+    ] {
+        fs::write(&cfg, format!("model_provider='api'\nmodel='{selected}'\nmodel_reasoning_effort='{old}'\n")).unwrap();
+        catalog::save(&store, catalogs.clone(), "api", None).unwrap();
+        let config = fs::read_to_string(&cfg).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(config["model_reasoning_effort"].as_str(), Some(expected));
+    }
+}
+
 fn fixture() -> (tempfile::TempDir, Store, Settings, Provider) {
+    #[cfg(not(windows))]
+    crypto::set_session_key([0x42; 32]).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(temp.path().join("store")).unwrap();
     let settings = Settings {
@@ -302,6 +390,10 @@ fn generated_catalog_is_accepted_by_codex_model_list() {
                     ids == ["synthetic-model-one", "synthetic-model-two"],
                     "unexpected models: {ids:?}"
                 );
+                for row in list {
+                    assert_eq!(row["inputModalities"], json!(["text", "image"]));
+                    assert_eq!(row["defaultReasoningEffort"], "low");
+                }
                 break;
             }
         }

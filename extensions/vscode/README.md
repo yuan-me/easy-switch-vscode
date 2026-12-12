@@ -8,12 +8,14 @@
 
 1. 使用 VS Code 的 Remote-SSH 连接 Linux 服务器，并打开服务器上的项目。
 2. 在扩展页面确认官方 Codex（`openai.chatgpt`）已安装在 “SSH: 你的服务器”，且能正常打开。
-3. 在这个远程窗口运行命令 “Extensions: Install from VSIX...”，选择 `easy-switch-remote-0.2.0.vsix`。安装后确认 Easy Switch 也位于 “SSH: 你的服务器” 中。
+3. 在这个远程窗口运行命令 “Extensions: Install from VSIX...”，选择下载的 `easy-switch-remote-*.vsix`。安装后确认 Easy Switch 也位于 “SSH: 你的服务器” 中。
 4. 打开活动栏中的 Easy Switch，核对目标服务器和 Codex 数据目录。不要在目录识别错误时继续操作。
 
 扩展包包含 Linux x64 和 arm64 工具；服务器无需安装 Rust、Node 构建工具或桌面版 Easy Switch。支持 Linux Remote-SSH，已验证的官方 Codex 版本包括 `26.1021.22027`、`26.1007.21434`、`26.1002.51308`、`26.51021.22027`。从 0.3.1 起，服务器上的 Codex 版本未验证或无法识别时，仅显示警告，继续切换、修复或恢复流程，无需关闭警告。原有操作确认、文件校验、备份和回滚保留。各版本的测试范围见 [兼容性说明](COMPATIBILITY.md)。
 
 从旧版升级时，直接安装新 VSIX 并重载即可，服务商配置和密钥保留。
+
+升级到 0.3.2 后，请按下方说明手动停止 Codex，再对原服务商执行一次“切换并重载”，更新模型目录。此前被忽略的图片需要重新附上。模型未声明输入类型时，图片将随请求发给所选服务商。明确声明仅支持文字的模型仍只接收文字。
 
 ### 操作前手动停止 Codex
 
