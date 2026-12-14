@@ -53,13 +53,13 @@ test('model lookup can fail and retry without saving or returning the entered ke
     assert.equal(url, request.baseUrl.trim());
     assert.equal(key, request.key);
     if (++attempts === 1) throw Error('HTTP 401');
-    return ['model-a'];
+    return { available: ['model-a'] };
   });
   await p.receive(request);
   await p.receive({ ...request, requestId: 2 });
   assert.deepEqual(p.replies, [
     { action: 'modelResult', requestId: 1, message: 'HTTP 401' },
-    { action: 'modelResult', requestId: 2, models: ['model-a'] }
+    { action: 'modelResult', requestId: 2, listing: { available: ['model-a'] } }
   ]);
   await p.receive({ action: 'cancel' });
   assert.equal(await result, false);

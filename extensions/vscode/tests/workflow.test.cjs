@@ -79,7 +79,7 @@ async function host(options, check) {
   await store.journalKey();
   let repaired = false;
   let view, phase = options.pending ? 'pending' : 'ready', activated = 0, inspections = 0;
-  const snapshot = () => ({ settingsPlan: options.settingsPlan, type: 'result', protocolVersion: 1, home, sqliteHome: options.removeSqliteConfig && inspections > 1 ? options.envSqlite ?? null : '/data/sqlite', activeProviderId: 'official', officialModel: options.officialModel === undefined ? 'official-model' : options.officialModel, configFingerprint: phase === 'pending' ? null : 'fingerprint', sessionCount: phase === 'pending' ? null : 2, operations: phase === 'pending' ? pending : [], repairPlan: repaired ? undefined : options.repairPlan });
+  const snapshot = () => ({ settingsPlan: options.settingsPlan, type: 'result', protocolVersion: 1, home, sqliteHome: options.removeSqliteConfig && inspections > 1 ? options.envSqlite ?? null : '/data/sqlite', activeProviderId: options.configuredFast ? provider.id : 'official', nativeFastEnabled: options.configuredFast, officialModel: options.officialModel === undefined ? 'official-model' : options.officialModel, configFingerprint: phase === 'pending' ? null : 'fingerprint', sessionCount: phase === 'pending' ? null : 2, operations: phase === 'pending' ? pending : [], repairPlan: repaired ? undefined : options.repairPlan });
   const codex = { extensionKind: 2, extensionPath: '/extensions/openai.chatgpt', packageJSON: { version: Object.hasOwn(options, 'version') ? options.version : '26.1021.22027' }, activate: async () => { activated++; } };
   class Disposable { dispose() {} }
   const vscode = {
@@ -122,7 +122,7 @@ async function host(options, check) {
     await save({ name, baseUrl, model, key, nativeFast: options.fastChoice });
     return true;
   };
-  fast.prepareFast = async () => { events.push('fastPreflight'); if (options.fastUnavailable) return; return async () => { events.push('fastPatch'); }; };
+  fast.prepareFast = async () => { events.push('fastPreflight'); if (options.fastUnavailable) return; return { installed: !!options.installedFast, apply: async () => { events.push('fastPatch'); return async () => { events.push('undoPatch'); }; } }; };
   manual.confirmManualStop = async (title, detail, action) => { events.push('confirm'); events.push({ detail, action }); return title.startsWith('修复聊天') ? !!options.acceptRepair : !options.cancelConfirmation; };
   helper.runHelper = async (_, request, onProgress) => {
     if (request.action === 'inspect') { inspections++; if (options.pendingDuringPreflight && inspections > 1) phase = 'pending'; events.push({ inspect: structuredClone(request) }); if (options.inspectFails || (options.failAfterFirstInspection && inspections > 1)) throw Error('会话扫描存在异常：synthetic.jsonl：会话元数据重复且无法确认继承关系'); return snapshot(); }
@@ -157,6 +157,24 @@ test('Fast installation follows confirmation and its flag reaches the transactio
   assert.ok(events.indexOf('fastPatch') < events.indexOf(mutation));
   assert.ok(view.getChildren().find(row => row.provider?.id === provider.id).description.includes('Fast 已启用'));
 }));
+
+test('Fast status checks installed UI modules, not just an old catalog pointer', () =>
+  host({ nativeFast: true, configuredFast: true }, async ({ commands, view, options }) => {
+    const status = () => view.getChildren().find(row => row.provider?.id === provider.id).description;
+    assert.match(status(), /Fast 待启用/);
+    options.installedFast = true;
+    await commands.get('easySwitch.refresh')();
+    assert.match(status(), /Fast 已启用/);
+  }));
+
+test('an unsuccessful provider switch rolls back new UI changes but a failed reload keeps them', async () => {
+  for (const mutationFails of [true, false]) await host({ nativeFast: true, mutationFails, reloadFails: true }, async ({ commands, events }) => {
+    await commands.get('easySwitch.switchProvider')({ provider });
+    assert.ok(events.includes('fastPatch'));
+    assert.equal(events.includes('undoPatch'), mutationFails);
+    assert.equal(events.includes('reload'), !mutationFails);
+  });
+});
 
 test('cancelling Fast confirmation never patches Codex or switches provider', () => host({ nativeFast: true, cancelConfirmation: true }, async ({ commands, events }) => {
   await commands.get('easySwitch.switchProvider')({ provider });
@@ -199,15 +217,15 @@ test('model selection uses the right key and reaches preflight and switch only a
   const models = require('../out/providerModels');
   const fetch = models.fetchProviderModels;
   const calls = [];
-  models.fetchProviderModels = async (url, key) => { calls.push([url.href, key]); return ['model-b']; };
+  models.fetchProviderModels = async (url, key) => { calls.push([url.href, key]); return { available: ['model-b'], capabilities: { 'model-b': { levels: ['medium'] } } }; };
   try {
     await host({ async editForm(existing, save, lookup) {
       await assert.rejects(lookup('https://elsewhere.test/v1', ''), /重新输入密钥/);
       await assert.rejects(lookup('http://elsewhere.test/v1', 'fresh'), /已取消/);
       await lookup('https://elsewhere.test/v1', 'fresh');
-      const [model] = await lookup(existing.baseUrl, '');
+      const { available: [model], capabilities } = await lookup(existing.baseUrl, '');
       await save({ ...existing, model, key: '', nativeFast: false,
-        catalog: { available: ['model-a', 'model-b', 'model-c'], excluded: ['model-c'], updatedAt: 123 } });
+        catalog: { available: ['model-a', 'model-b', 'model-c'], capabilities, excluded: ['model-c'], updatedAt: 123 } });
       return true;
     } }, async ({ commands, events, view }) => {
       await commands.get('easySwitch.editProvider')({ provider });
@@ -219,6 +237,7 @@ test('model selection uses the right key and reaches preflight and switch only a
       assert.equal(events.find(e => e.mutation).mutation.provider.model, 'model-b');
       for (const request of [events.find(e => e.inspect?.provider).inspect, events.find(e => e.mutation).mutation]) {
         assert.deepEqual(request.provider.visibleModels, ['model-b', 'model-a']);
+        assert.deepEqual(request.provider.capabilities, { 'model-b': { levels: ['medium'] } });
         assert.equal(request.provider.catalog, undefined);
       }
     });

@@ -1,10 +1,11 @@
-# Easy Switch 0.3.3
+# Easy Switch 0.4.0
 
-修复在 Linux x64 版 Codex `26.51209.41427` 启用或恢复 Fast 时找不到 `use-service-tier-availability-*.js` 的错误。新版 Codex 将这些脚本移到了 `webview/assets/async/`，无需手动新建或改名。
+- 获取模型时保留服务商声明的输入类型、推理档位和默认值。普通模式与 Fast 使用同一套解析规则。当前档位不再受支持时，切换会改用有效的默认档位。
+- 侧边栏会核对当前 Codex 的实际模块和配置。升级 Codex 后补丁失效时，不再仅凭配置显示 Fast 已启用。
+- 先备份全部待修改文件，再应用 Fast。写入出错或切换失败时，会撤销本次已完成的修改。遇到尚未适配的版本仍可选择普通模式。
 
-- 适配新版速度菜单、请求和排队消息，保留旧版补丁的恢复能力。
-- 脚本缺失或尚未适配时，可以取消，或确认本次以普通模式切换。插件会保留 Fast 偏好，不会修改未识别的脚本。
+在 VS Code 的 Remote-SSH 窗口运行“Extensions: Install from VSIX...”，选取 `easy-switch-remote-0.4.0.vsix`，确认在 SSH 服务器端安装并重载。
 
-在 VS Code 的 Remote-SSH 窗口运行“Extensions: Install from VSIX...”，选择 `easy-switch-remote-0.3.3.vsix`，确认安装在 SSH 服务器端并重载。手动停止使用目标目录的所有 Codex 后端后，对原服务商重新执行“切换并重载”。
+升级后，在 Easy Switch 中编辑服务商，重新获取并保存模型列表。手动停止使用该数据目录的 Codex 后端，再执行“切换并重载”。如果服务商和本机同名模板都未提供输入类型，图片会随请求发送给所选服务商。
 
-已在官方 Linux x64 扩展文件副本及隔离后端验证，尚未完成真实 Remote-SSH 窗口验收。
+已在官方扩展文件副本中验证写入中断和原件恢复，尚未在真实 Remote-SSH 窗口验收。

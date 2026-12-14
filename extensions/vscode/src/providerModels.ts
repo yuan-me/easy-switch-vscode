@@ -1,8 +1,9 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
-import { validModelId } from './storage';
+import { execFile } from 'node:child_process';
+import type { ModelDiscovery } from './storage';
 
-export async function fetchProviderModels(baseUrl: URL, key: string): Promise<string[]> {
+export async function fetchModelPayload(baseUrl: URL, key: string): Promise<Buffer> {
   const endpoint = new URL(baseUrl);
   endpoint.pathname = endpoint.pathname.replace(/\/+$/, '') + '/models';
   const signal = AbortSignal.timeout(15_000);
@@ -31,16 +32,21 @@ export async function fetchProviderModels(baseUrl: URL, key: string): Promise<st
     throw new Error('无法获取模型列表，请检查服务器网络和 API 地址。');
   }
   if (status !== 200) throw new Error(`获取模型列表失败（HTTP ${status}）。请检查 API 地址、密钥和服务商权限。`);
-  let data: unknown;
-  try { data = JSON.parse(body.toString('utf8'))?.data; }
-  catch { throw new Error('服务商返回的模型列表不是有效的 JSON。'); }
-  if (!Array.isArray(data)) throw new Error('服务商返回的模型列表缺少 data 数组。');
-  const ids = new Set<string>();
-  for (const model of data) {
-    const id = model?.id;
-    if (validModelId(id)) ids.add(id);
-  }
-  if (!ids.size) throw new Error('服务商未返回可选模型，你仍可手动填写模型 ID。');
-  if (ids.size > 10_000) throw new Error('服务商返回的模型超过一万个，请手动填写模型 ID。');
-  return [...ids].sort();
+  return body;
+}
+
+// Keep the HTTP credentials in the extension. The offline parser only sees the response body.
+export async function fetchProviderModels(baseUrl: URL, key: string, binary: string): Promise<ModelDiscovery> {
+  const body = await fetchModelPayload(baseUrl, key);
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = execFile(binary, ['--parse-models'], { maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
+      if (error && !stdout) reject(new Error('无法运行模型解析工具，请检查插件安装。'));
+      else resolve(stdout);
+    });
+    child.stdin!.on('error', () => reject(new Error('无法将模型列表传给解析工具。')));
+    child.stdin!.end(body);
+  });
+  const result = JSON.parse(output);
+  if (result.type === 'error') throw new Error(result.message);
+  return result;
 }

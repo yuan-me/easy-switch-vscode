@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { randomUUID } from 'node:crypto';
-import type { ModelCatalog, Provider } from './storage';
+import type { ModelCatalog, ModelDiscovery, Provider } from './storage';
 import { escapeHtml as escape, svg } from './webview';
 
 export interface ProviderInput { name: string; baseUrl: string; model: string; key: string; nativeFast: boolean; catalog?: ModelCatalog }
@@ -103,7 +103,7 @@ window.addEventListener('message',({data})=>{
   if(data?.action!=='modelResult'||data.requestId!==requestId)return;
   fetchButton.disabled=false;
   if(data.message){statusText.textContent=data.message;return;}
-  catalog={available:data.models,updatedAt:Date.now()};
+  catalog={...data.listing,updatedAt:Date.now()};
   statusText.textContent='';
   drawCatalog();
 });
@@ -114,7 +114,7 @@ window.addEventListener('message',event=>{if(event.data?.action==='error'){docum
 </script></body></html>`;
 }
 
-export function editProviderForm(existing: Provider | undefined, hasKey: boolean, save: (value: ProviderInput) => Promise<void>, fetchModels: (baseUrl: string, key: string) => Promise<string[]>): Promise<boolean> {
+export function editProviderForm(existing: Provider | undefined, hasKey: boolean, save: (value: ProviderInput) => Promise<void>, fetchModels: (baseUrl: string, key: string) => Promise<ModelDiscovery>): Promise<boolean> {
   const panel = vscode.window.createWebviewPanel('easySwitch.provider', existing ? 'Easy Switch · 编辑服务商' : 'Easy Switch · 添加服务商', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
   panel.webview.html = providerFormHtml(existing, hasKey, randomUUID());
   return new Promise(resolve => {
@@ -127,7 +127,7 @@ export function editProviderForm(existing: Provider | undefined, hasKey: boolean
         const { baseUrl, key, requestId } = message;
         if (typeof baseUrl !== 'string' || typeof key !== 'string' || !Number.isSafeInteger(requestId)) return;
         let result;
-        try { result = { models: await fetchModels(baseUrl.trim(), key) }; }
+        try { result = { listing: await fetchModels(baseUrl.trim(), key) }; }
         catch (error) { result = { message: error instanceof Error ? error.message : '获取模型列表失败，请重试。' }; }
         if (!done) await panel.webview.postMessage({ action: 'modelResult', requestId, ...result });
         return;

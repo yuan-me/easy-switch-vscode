@@ -53,6 +53,8 @@ pub struct Provider {
     pub model: String,
     pub visible_models: Option<Vec<String>>,
     #[serde(default)]
+    pub capabilities: easy_switch_core::capabilities::CapabilityMap,
+    #[serde(default)]
     pub native_fast: bool,
 }
 
@@ -795,8 +797,7 @@ fn switch(
             templates.extend(data["models"].as_array().context("本地模型目录缺少 models")?.iter().cloned());
         }
         let ids = provider.visible_models.as_deref().unwrap_or(std::slice::from_ref(&provider.model));
-        let mut catalog = easy_switch_core::catalog::model_document(ids, &templates);
-        easy_switch_core::catalog::repair_stale_effort(&mut next, &catalog);
+        let mut catalog = easy_switch_core::capabilities::resolve_catalog(ids, &templates, &provider.capabilities, &mut next);
         for model in catalog["models"].as_array_mut().unwrap() {
             if provider.native_fast {
                 model["service_tiers"] = json!([{"id":"priority","name":"Fast","description":"优先处理（以服务商支持为准）"}]);

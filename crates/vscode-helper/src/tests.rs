@@ -79,6 +79,7 @@ impl Fixture {
             model: model.into(),
             native_fast: false,
             visible_models: None,
+            capabilities: Default::default(),
         });
         self.request.api_key = Some(format!("synthetic-key-{id}"));
         self.request.expected_config_fingerprint = Some(journal::hash_bytes(

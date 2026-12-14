@@ -369,6 +369,7 @@ fn appserver_projection(initialize_missing: bool) -> Result<()> {
             model: model.into(),
             native_fast: false,
             visible_models: None,
+            capabilities: Default::default(),
         });
         request.api_key = Some("synthetic-local-only-key".into());
         request.official_model = (id == "official").then(|| model.into());

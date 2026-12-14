@@ -20,15 +20,20 @@ fn main() {
 }
 
 fn run(secrets: &mut Vec<String>) -> Result<()> {
-    ensure!(
-        cfg!(target_os = "linux"),
-        "切换工具仅支持 Linux Remote-SSH 扩展宿主"
-    );
     let mut input = String::new();
     std::io::stdin()
         .take(4_194_305)
         .read_to_string(&mut input)?;
     ensure!(input.len() <= 4_194_304, "请求超过大小限制");
+    if std::env::args().nth(1).as_deref() == Some("--parse-models") {
+        let listing = easy_switch_core::capabilities::discover(input.as_bytes(), 200)?;
+        println!("{}", serde_json::to_string(&listing)?);
+        return Ok(());
+    }
+    ensure!(
+        cfg!(target_os = "linux"),
+        "切换工具仅支持 Linux Remote-SSH 扩展宿主"
+    );
     let req: Request =
         serde_json::from_str(&input).map_err(|_| anyhow::anyhow!("切换请求格式无效"))?;
     if let Some(key) = &req.api_key {

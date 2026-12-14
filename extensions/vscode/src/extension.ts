@@ -195,6 +195,14 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
       this.ready = ready; this.update();
       const result = await runHelper(ready.binary, this.request(ready, 'inspect'));
       this.adoptTarget(ready, result);
+      if (result.nativeFastEnabled) {
+        // An extension update can replace the UI without changing config.toml.
+        const plan = await prepareFast(ready.codex.extensionPath).catch(error => {
+          void vscode.window.showWarningMessage(String(error));
+          return undefined;
+        });
+        result.nativeFastEnabled = plan?.installed === true;
+      }
       this.ready = ready; this.result = result; this.error = undefined; this.operationUncertain = false;
       this.update();
       if (!this.promptedRecovery && result.operations?.some(unfinished)) {
@@ -242,7 +250,7 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
       const credential = key || savedKey || '';
       validateKey(credential);
       await confirmHttp(url, '仍然获取模型');
-      return fetchProviderModels(url, credential);
+      return fetchProviderModels(url, credential, ready.binary);
     });
     if (!saved) return;
     this.update();
@@ -270,7 +278,7 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
     if (!provider) return;
     const ready = this.requireReady();
     this.supported(ready);
-    const applyFast = provider.nativeFast ? await prepareFast(ready.codex.extensionPath) : undefined;
+    const fast = provider.nativeFast ? await prepareFast(ready.codex.extensionPath) : undefined;
     const apiKey = provider.id === 'official' ? undefined : await ready.store.key(provider.id);
     if (provider.id !== 'official' && !apiKey) throw new Error('当前客户端没有该服务商的密钥，请编辑服务商重新输入。');
     let officialModel = this.result?.officialModel ?? ready.store.officialModel();
@@ -279,16 +287,17 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
       if (officialModel === undefined) return;
     }
     const { catalog, ...route } = provider;
-    const standardOnly = provider.nativeFast && !applyFast;
+    const standardOnly = provider.nativeFast && !fast;
     if (standardOnly) route.nativeFast = false;
     const excluded = new Set(catalog?.excluded);
     const targetProvider: HelperRequest['provider'] = provider.id === 'official' ? { id: 'official' } : {
-      ...route, visibleModels: catalog || standardOnly
+      ...route, capabilities: catalog?.capabilities, visibleModels: catalog || standardOnly
         ? [provider.model, ...(catalog?.available ?? []).filter(id => id !== provider.model && !excluded.has(id))]
         : undefined
     };
     const before = await runHelper(ready.binary, { ...this.request(ready, 'inspect'), provider: targetProvider, apiKey, officialModel });
     this.adoptTarget(ready, before);
+    if (before.nativeFastEnabled) before.nativeFastEnabled = this.result?.nativeFastEnabled === true;
     this.result = before;
     if (before.operations?.some(unfinished)) { this.update(); await this.recover(); return; }
     if (before.repairPlan) { this.update(); await this.repairHistories(); return; }
@@ -300,20 +309,26 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
     if (settings && ready.codex.packageJSON.version !== '26.1021.22027') void vscode.window.showWarningMessage('旧聊天设置初始化目前仅在官方 Codex 26.1021.22027 上完成验证。当前版本将继续进入确认步骤，确认后会备份并初始化旧聊天设置。');
     const settingsDetail = settings ? `\n\n发现 ${settings.fileCount} 个旧聊天缺少自身的设置快照。本次会保存加密恢复信息（大聊天优先使用差量），并为这些聊天建立新设置：只读文件、网络受限、需要时向你申请权限，协作模式为默认。旧审批、协作模式、推理偏好和插件禁用列表无法可靠还原，将使用新设置的默认值；不会复制父聊天的权限。消息正文、线程关系和归档状态保留，已有有效快照的聊天保留原设置。切换后如需写文件，请在官方 Codex 中调整权限。\n\n待初始化的文件：\n${settings.items.slice(0, 10).map(i => i.path).join('\n')}${settings.fileCount > 10 ? `\n另有 ${settings.fileCount - 10} 个文件。` : ''}` : '';
     const fastDetail = standardOnly ? '\n\n当前 Codex 的界面文件缺失或尚未适配。本次不启用 Fast，不修改界面文件，保留已保存的 Fast 设置。'
-      : applyFast ? '\n\nFast 将备份并修改此版本 Codex 的三个界面模块。仅对当前已启用 Fast 的 Easy Switch 服务商开放选项，仍需在 Codex 中手动选择 Fast。实际速度和费用取决于服务商。可运行“恢复 Codex Fast 界面原件”撤销补丁。' : '';
+      : fast ? '\n\nFast 将备份并修改此版本 Codex 的三个界面模块。仅对当前已启用 Fast 的 Easy Switch 服务商开放选项，仍需在 Codex 中手动选择 Fast。实际速度和费用取决于服务商。可运行“恢复 Codex Fast 界面原件”撤销补丁。' : '';
     const action = settings ? '初始化旧聊天设置并切换' : '切换并重载';
     const accepted = await confirmManualStop(`切换到“${provider.name}”并重载 VS Code？`, `服务器：${os.hostname()}\nCodex 数据目录：${ready.target.home}\n已有聊天：${before.sessionCount ?? '未知'} 个${fastDetail}\n\n切换会迁移聊天并更新共享配置；遇到损坏记录先修复，不会跳过。API 密钥会以明文保存在服务器配置中。如果新服务商无法读取加密历史，原记录会保留，可切回原服务商。${settingsDetail}`, standardOnly ? '以普通模式' + action : action);
     if (!accepted) return;
-    await applyFast?.();
     const journalKey = await ready.store.journalKey();
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Easy Switch', cancellable: false }, async progress => {
       this.progress = '正在备份并切换'; this.update(); progress.report({ message: this.progress });
 
-      this.operationUncertain = true;
-      const result = await runHelper(ready.binary, { ...this.request(ready, 'switch'), provider: targetProvider, apiKey, journalKey, expectedConfigFingerprint: configFingerprint, officialModel, settingsFingerprint: settings?.fingerprint }, event => {
-        this.progress = progressMessage(event); this.update(); progress.report({ message: this.progress });
-      });
-      if (!result.committed) throw new Error('切换结果尚未确认。请刷新并检查是否有待恢复的操作。');
+      const rollbackFast = await fast?.apply();
+      let result: HelperResult;
+      try {
+        this.operationUncertain = true;
+        result = await runHelper(ready.binary, { ...this.request(ready, 'switch'), provider: targetProvider, apiKey, journalKey, expectedConfigFingerprint: configFingerprint, officialModel, settingsFingerprint: settings?.fingerprint }, event => {
+          this.progress = progressMessage(event); this.update(); progress.report({ message: this.progress });
+        });
+        if (!result.committed) throw new Error('切换结果尚未确认。请刷新并检查是否有待恢复的操作。');
+      } catch (error) {
+        await rollbackFast?.();
+        throw error;
+      }
       this.result = result; this.operationUncertain = false; this.reloadPending = true; this.update();
     });
     await this.reload();
@@ -382,7 +397,7 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
       return;
     }
     if (!await confirmManualStop('恢复 Codex Fast 界面原件并重载？', '将恢复 Easy Switch 保存的三个官方界面模块。服务商和聊天不变；API 模式的原生 Fast 选项将不再开放。', '恢复并重载')) return;
-    await restore();
+    await restore.apply();
     await this.reload();
   }
   private ensureStable(): void {

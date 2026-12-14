@@ -1,6 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
-export interface ModelCatalog { available: string[]; excluded: string[]; updatedAt: number }
+export interface ModelDiscovery {
+  available: string[];
+  capabilities?: Record<string, { inputs?: string[]; levels?: string[]; defaultEffort?: string }>;
+}
+export interface ModelCatalog extends ModelDiscovery { excluded: string[]; updatedAt: number }
 export interface Provider { id: string; name: string; baseUrl: string; model: string; nativeFast?: boolean; catalog?: ModelCatalog }
 export const official: Provider = { id: 'official', name: '官方 ChatGPT', baseUrl: '', model: '' };
 export interface State { get<T>(key: string): T | undefined; update(key: string, value: unknown): Thenable<void> | Promise<void> }

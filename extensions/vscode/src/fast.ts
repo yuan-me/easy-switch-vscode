@@ -97,7 +97,12 @@ const stat = (file: string) => fs.lstat(file).catch(error => {
 });
 
 // Missing or unrecognized layouts can still use a normal provider switch.
-export async function prepareFast(extensionPath: string, restore = false): Promise<(() => Promise<void>) | undefined> {
+interface FastPlan {
+  installed: boolean;
+  apply(): Promise<() => Promise<void>>;
+}
+
+export async function prepareFast(extensionPath: string, restore = false): Promise<FastPlan | undefined> {
   const directory = path.join(extensionPath, 'webview', 'assets');
   const backup = path.join(directory, '.easy-switch-fast');
   for (const folder of [extensionPath, path.join(extensionPath, 'webview'), directory, backup]) {
@@ -121,6 +126,7 @@ export async function prepareFast(extensionPath: string, restore = false): Promi
     const current = await fs.readFile(file, 'utf8');
     const trusted = hashes[id]!;
     let original = current;
+    let next: string;
     if (!trusted.includes(hash(current))) {
       const saved = path.join(backup, name);
       const savedInfo = await stat(saved);
@@ -131,22 +137,49 @@ export async function prepareFast(extensionPath: string, restore = false): Promi
       if (!savedInfo.isFile()) throw new Error('Codex Fast 备份不是普通文件，未修改。');
       original = await fs.readFile(saved, 'utf8');
       if (!trusted.includes(hash(original)) || current !== patchFastSource(id, original)) throw new Error('Codex 文件已被其他工具修改，请重新安装官方扩展后再启用 Fast。');
+      next = restore ? original : current;
+    } else {
+      next = restore ? original : patchFastSource(id, original);
     }
-    changes.push({ file, original, current, next: restore ? original : patchFastSource(id, original) });
+    changes.push({ file, original, current, next });
   }
   if (restore && changes.every(c => c.current === c.original)) return;
-  return async () => {
-    await fs.mkdir(backup, { recursive: true });
-    for (const change of changes) {
-      if (change.current === change.next) continue;
-      if (await fs.readFile(change.file, 'utf8') !== change.current) throw new Error('检查后 Codex 文件发生变化，已停止 Fast 更新。请重试。');
-      const saved = path.join(backup, path.basename(change.file));
-      await fs.writeFile(saved, change.original, { flag: 'wx' }).catch(async error => {
-        if (error.code !== 'EEXIST' || await fs.readFile(saved, 'utf8') !== change.original) throw error;
-      });
-      const temp = `${change.file}.easy-switch.tmp`;
-      await fs.writeFile(temp, change.next, { flag: 'wx' });
-      await fs.rename(temp, change.file);
+  const pending = changes.filter(c => c.current !== c.next);
+  return {
+    installed: changes.every(c => c.current !== c.original),
+    async apply() {
+      // Verify all recovery copies before replacing the first module.
+      await fs.mkdir(backup, { recursive: true });
+      for (const change of pending) {
+        const saved = path.join(backup, path.basename(change.file));
+        await fs.writeFile(saved, change.original, { flag: 'wx' }).catch(async error => {
+          if (error.code !== 'EEXIST' || await fs.readFile(saved, 'utf8') !== change.original) throw error;
+        });
+      }
+      const written: typeof pending = [];
+      const rollback = async () => {
+        for (const change of written.reverse()) await replaceModule(change.file, change.next, change.current);
+      };
+      try {
+        for (const change of pending) {
+          await replaceModule(change.file, change.current, change.next);
+          written.push(change);
+        }
+      } catch (error) {
+        await rollback();
+        throw error;
+      }
+      return rollback;
     }
   };
+}
+
+async function replaceModule(file: string, expected: string, replacement: string): Promise<void> {
+  if (await fs.readFile(file, 'utf8') !== expected) throw new Error('检查后 Codex 文件发生变化，已停止 Fast 更新。请重试。');
+  const temp = file + '.easy-switch.tmp';
+  await fs.writeFile(temp, replacement, { flag: 'wx' });
+  await fs.rename(temp, file).catch(async error => {
+    await fs.unlink(temp);
+    throw error;
+  });
 }

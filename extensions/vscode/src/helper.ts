@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import * as readline from 'node:readline';
-import type { Provider } from './storage';
+import type { ModelDiscovery, Provider } from './storage';
 import type { Target } from './environment';
 export interface Operation { id: string; state: string; description: string; fileCount: number }
 export interface RepairPlan { fingerprint: string; fileCount: number; items: { path: string; line: number; detail: string; missingImage: boolean }[] }
@@ -14,7 +14,7 @@ export function progressMessage(event: Progress): string {
 }
 export interface HelperRequest extends Target {
   protocolVersion: 1; action: 'inspect' | 'switch' | 'recover' | 'repair' | 'cleanup'; storeRoot: string;
-  provider?: (Omit<Provider, 'catalog'> & { visibleModels?: string[] }) | { id: 'official' }; apiKey?: string; journalKey?: string;
+  provider?: (Omit<Provider, 'catalog'> & { visibleModels?: string[]; capabilities?: ModelDiscovery['capabilities'] }) | { id: 'official' }; apiKey?: string; journalKey?: string;
   operationId?: string; expectedConfigFingerprint?: string; projectDirs?: string[]; officialModel?: string;
   repairFingerprint?: string;
   settingsFingerprint?: string;

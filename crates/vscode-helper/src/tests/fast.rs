@@ -72,6 +72,32 @@ fn both_catalogs_repair_stale_none_and_preserve_explicit_capabilities() {
 }
 
 #[test]
+fn fetched_capabilities_reach_both_catalogs_and_repair_the_selected_effort() {
+    let listing = easy_switch_core::capabilities::discover(br#"{"data":[
+        {"id":"vendor/future","input_modalities":["text"],"reasoning_efforts":["high","medium"],"default_reasoning_effort":"high"}
+    ]}"#, 200).unwrap();
+    for fast in [true, false] {
+        let mut f = Fixture::new();
+        fs::write(f.request.home.join("config.toml"), "model='official-model'\nmodel_reasoning_effort='max'\n").unwrap();
+        f.select("a", "vendor/future");
+        let provider = f.request.provider.as_mut().unwrap();
+        provider.native_fast = fast;
+        provider.visible_models = Some(listing.available.clone());
+        provider.capabilities = listing.capabilities.clone();
+        f.run().unwrap();
+        let config = read_config(&f.request.home).unwrap().1;
+        assert_eq!(config["model_reasoning_effort"].as_str(), Some("high"));
+        let raw = fs::read(config["model_catalog_json"].as_str().unwrap()).unwrap();
+        let data: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(data["models"][0]["input_modalities"], json!(["text"]));
+        assert_eq!(data["models"][0]["supported_reasoning_levels"].as_array().unwrap().len(), 2);
+        f.select("official", "official-model");
+        f.run().unwrap();
+        assert_eq!(read_config(&f.request.home).unwrap().1["model_reasoning_effort"].as_str(), Some("max"));
+    }
+}
+
+#[test]
 fn fast_catalog_is_transactional_and_official_settings_are_restored() {
     let mut f = Fixture::new();
     let home = f.request.home.clone();
