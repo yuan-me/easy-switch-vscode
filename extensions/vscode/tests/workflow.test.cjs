@@ -122,8 +122,8 @@ async function host(options, check) {
     await save({ name, baseUrl, model, key, nativeFast: options.fastChoice });
     return true;
   };
-  fast.prepareFast = async () => { events.push('fastPreflight'); return async () => { events.push('fastPatch'); }; };
-  manual.confirmManualStop = async (title, detail) => { events.push('confirm'); events.push({ detail }); return title.startsWith('修复聊天') ? !!options.acceptRepair : !options.cancelConfirmation; };
+  fast.prepareFast = async () => { events.push('fastPreflight'); if (options.fastUnavailable) return; return async () => { events.push('fastPatch'); }; };
+  manual.confirmManualStop = async (title, detail, action) => { events.push('confirm'); events.push({ detail, action }); return title.startsWith('修复聊天') ? !!options.acceptRepair : !options.cancelConfirmation; };
   helper.runHelper = async (_, request, onProgress) => {
     if (request.action === 'inspect') { inspections++; if (options.pendingDuringPreflight && inspections > 1) phase = 'pending'; events.push({ inspect: structuredClone(request) }); if (options.inspectFails || (options.failAfterFirstInspection && inspections > 1)) throw Error('会话扫描存在异常：synthetic.jsonl：会话元数据重复且无法确认继承关系'); return snapshot(); }
     events.push({ mutation: structuredClone(request) });
@@ -164,6 +164,29 @@ test('cancelling Fast confirmation never patches Codex or switches provider', ()
   assert.ok(!events.includes('fastPatch'));
   assert.ok(!events.some(e => e.mutation));
 }));
+
+test('unknown Fast layout offers a one-time standard switch without changing the saved preference', () =>
+  host({ nativeFast: true, fastUnavailable: true }, async ({ commands, events, view }) => {
+    await commands.get('easySwitch.switchProvider')({ provider });
+    assert.ok(events.some(e => e.detail?.includes('本次不启用 Fast') && e.action.includes('普通模式')));
+    assert.equal(events.find(e => e.inspect?.provider).inspect.provider.nativeFast, false);
+    assert.equal(events.find(e => e.mutation).mutation.provider.nativeFast, false);
+    assert.deepEqual(events.find(e => e.mutation).mutation.provider.visibleModels, [provider.model]);
+    assert.ok(!events.includes('fastPatch'));
+    assert.ok(events.includes('reload'));
+    const row = view.getChildren().find(r => r.provider?.id === provider.id);
+    assert.equal(row.provider.nativeFast, true);
+    assert.match(row.description, /Fast 待启用/);
+  }));
+
+test('declining the standard switch and restoring an unknown layout leave files alone', () =>
+  host({ nativeFast: true, fastUnavailable: true, cancelConfirmation: true }, async ({ commands, events, messages }) => {
+    await commands.get('easySwitch.switchProvider')({ provider });
+    await commands.get('easySwitch.restoreFast')();
+    assert.ok(messages.some(m => m.includes('没有可恢复')));
+    assert.equal(events.filter(e => e === 'confirm').length, 1);
+    assert.ok(!events.some(e => e.mutation || e === 'reload' || e === 'fastPatch'));
+  }));
 
 test('editing a provider saves Fast without applying it until switching', () => host({ editInputs: ['服务商 A', provider.baseUrl, provider.model, ''], fastChoice: true }, async ({ commands, view, events }) => {
   await commands.get('easySwitch.editProvider')({ provider });

@@ -279,9 +279,13 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
       if (officialModel === undefined) return;
     }
     const { catalog, ...route } = provider;
+    const standardOnly = provider.nativeFast && !applyFast;
+    if (standardOnly) route.nativeFast = false;
     const excluded = new Set(catalog?.excluded);
     const targetProvider: HelperRequest['provider'] = provider.id === 'official' ? { id: 'official' } : {
-      ...route, visibleModels: catalog && [provider.model, ...catalog.available.filter(id => id !== provider.model && !excluded.has(id))]
+      ...route, visibleModels: catalog || standardOnly
+        ? [provider.model, ...(catalog?.available ?? []).filter(id => id !== provider.model && !excluded.has(id))]
+        : undefined
     };
     const before = await runHelper(ready.binary, { ...this.request(ready, 'inspect'), provider: targetProvider, apiKey, officialModel });
     this.adoptTarget(ready, before);
@@ -295,8 +299,10 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
     const settings = before.settingsPlan;
     if (settings && ready.codex.packageJSON.version !== '26.1021.22027') void vscode.window.showWarningMessage('旧聊天设置初始化目前仅在官方 Codex 26.1021.22027 上完成验证。当前版本将继续进入确认步骤，确认后会备份并初始化旧聊天设置。');
     const settingsDetail = settings ? `\n\n发现 ${settings.fileCount} 个旧聊天缺少自身的设置快照。本次会保存加密恢复信息（大聊天优先使用差量），并为这些聊天建立新设置：只读文件、网络受限、需要时向你申请权限，协作模式为默认。旧审批、协作模式、推理偏好和插件禁用列表无法可靠还原，将使用新设置的默认值；不会复制父聊天的权限。消息正文、线程关系和归档状态保留，已有有效快照的聊天保留原设置。切换后如需写文件，请在官方 Codex 中调整权限。\n\n待初始化的文件：\n${settings.items.slice(0, 10).map(i => i.path).join('\n')}${settings.fileCount > 10 ? `\n另有 ${settings.fileCount - 10} 个文件。` : ''}` : '';
-    const fastDetail = provider.nativeFast ? '\n\nFast 将备份并修改此版本 Codex 的三个界面模块。仅对当前已启用 Fast 的 Easy Switch 服务商开放选项，仍需在 Codex 中手动选择 Fast；实际速度和费用取决于服务商。可运行“恢复 Codex Fast 界面原件”撤销补丁。' : '';
-    const accepted = await confirmManualStop(`切换到“${provider.name}”并重载 VS Code？`, `服务器：${os.hostname()}\nCodex 数据目录：${ready.target.home}\n已有聊天：${before.sessionCount ?? '未知'} 个\n\n切换会迁移聊天并更新共享配置；遇到损坏记录先修复，不会跳过。API 密钥会以明文保存在服务器配置中。如果新服务商无法读取加密历史，原记录会保留，可切回原服务商。${settingsDetail}${fastDetail}`, settings ? '初始化旧聊天设置并切换' : '切换并重载');
+    const fastDetail = standardOnly ? '\n\n当前 Codex 的界面文件缺失或尚未适配。本次不启用 Fast，不修改界面文件，保留已保存的 Fast 设置。'
+      : applyFast ? '\n\nFast 将备份并修改此版本 Codex 的三个界面模块。仅对当前已启用 Fast 的 Easy Switch 服务商开放选项，仍需在 Codex 中手动选择 Fast。实际速度和费用取决于服务商。可运行“恢复 Codex Fast 界面原件”撤销补丁。' : '';
+    const action = settings ? '初始化旧聊天设置并切换' : '切换并重载';
+    const accepted = await confirmManualStop(`切换到“${provider.name}”并重载 VS Code？`, `服务器：${os.hostname()}\nCodex 数据目录：${ready.target.home}\n已有聊天：${before.sessionCount ?? '未知'} 个${fastDetail}\n\n切换会迁移聊天并更新共享配置；遇到损坏记录先修复，不会跳过。API 密钥会以明文保存在服务器配置中。如果新服务商无法读取加密历史，原记录会保留，可切回原服务商。${settingsDetail}`, standardOnly ? '以普通模式' + action : action);
     if (!accepted) return;
     await applyFast?.();
     const journalKey = await ready.store.journalKey();
@@ -371,6 +377,10 @@ class SwitchView implements vscode.TreeDataProvider<Row>, vscode.WebviewViewProv
     const ready = this.requireReady();
     this.ensureStable();
     const restore = await prepareFast(ready.codex.extensionPath, true);
+    if (!restore) {
+      void vscode.window.showInformationMessage('当前 Codex 没有可恢复的 Fast 补丁，未修改文件。');
+      return;
+    }
     if (!await confirmManualStop('恢复 Codex Fast 界面原件并重载？', '将恢复 Easy Switch 保存的三个官方界面模块。服务商和聊天不变；API 模式的原生 Fast 选项将不再开放。', '恢复并重载')) return;
     await restore();
     await this.reload();
